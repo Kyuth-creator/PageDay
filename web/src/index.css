@@ -1,0 +1,50 @@
+:root {
+  --bg: #f7f7f7;
+  --surface: #ffffff;
+  --text: #3c3c3c;
+  --muted: #777777;
+  --primary: #58cc02;
+  --primary-dark: #46a302;
+  --blue: #1cb0f6;
+  --orange: #ff9600;
+  --red: #ff4b4b;
+  --shadow: #e5e5e5;
+  --font: 'Nunito', 'DM Sans', system-ui, sans-serif;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131f24;
+    --surface: #1a2a30;
+    --text: #f7f7f7;
+    --muted: #b0b8bb;
+    --shadow: #0b1418;
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font);
+  color: var(--text);
+  background: var(--bg);
+  line-height: 1.5;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+}

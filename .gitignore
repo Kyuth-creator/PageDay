@@ -1,0 +1,21 @@
+# Local data store
+data/
+
+# Python
+server/.venv/
+server/.env
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node
+node_modules/
+web/node_modules/
+web/dist/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,54 @@
+.banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 16px;
+  font-weight: 800;
+  font-size: 0.9rem;
+  background: var(--surface);
+  box-shadow: 0 2px 0 var(--shadow);
+  white-space: nowrap;
+}
+
+.banner[data-status='checking'] {
+  color: var(--text);
+}
+
+.banner[data-status='connected'] {
+  color: #3c3c3c;
+  background: #d7ffb8;
+}
+
+.banner[data-status='disconnected'] {
+  color: #9b1c1c;
+  background: #ffd6d6;
+}
+
+.dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.banner[data-status='checking'] .dot {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner[data-status='checking'] .dot {
+    animation: none;
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}

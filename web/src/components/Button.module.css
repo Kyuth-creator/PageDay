@@ -1,0 +1,48 @@
+.button {
+  appearance: none;
+  font-family: inherit;
+  font-weight: 800;
+  font-size: 1rem;
+  border: none;
+  border-radius: 16px;
+  padding: 12px 20px 14px;
+  cursor: pointer;
+  color: #fff;
+  border-bottom: 4px solid var(--primary-dark);
+  background: var(--primary);
+  transform: translateY(0);
+}
+
+.button:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.button:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+  padding-bottom: 12px;
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.danger {
+  background: var(--red);
+  border-bottom-color: #d32f2f;
+}
+
+.ghost {
+  background: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--shadow);
+  border-bottom-width: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .button:active:not(:disabled) {
+    transform: none;
+  }
+}
