@@ -28,6 +28,19 @@ export type BookProgress = {
   current_page: number;
 };
 
+export type PageCompletionResult = {
+  book_progress: BookProgress;
+  streak: Streak;
+  previous_streak: number;
+  streak_increased: boolean;
+  streak_mode: Settings['streak_mode'];
+};
+
+export type StreakUpdatedEvent = {
+  current: number;
+  previous: number;
+};
+
 export type PageRecord = {
   page_number: number;
   text: string;
@@ -35,10 +48,24 @@ export type PageRecord = {
   readable: boolean;
 };
 
+export type QuizQuestion = {
+  question: string;
+  choices: string[];
+  correct_index: number;
+  explanation: string;
+};
+
+export type PageQuiz = {
+  questions: QuizQuestion[];
+};
+
 export type Progress = {
   streak: Streak;
   books: Record<string, BookProgress>;
-  settings: {
-    streak_mode: 'testing' | 'daily';
-  };
+  settings: Settings;
+};
+
+export type Settings = {
+  streak_mode: 'testing' | 'daily';
+  quiz_mode: boolean;
 };

@@ -12,7 +12,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
-from schemas import BookMeta, BookProgress, PageRecord, Progress
+from schemas import BookMeta, BookProgress, PageRecord, PageQuiz, Progress
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -103,6 +103,26 @@ def load_book_pages(book_id: str) -> list[PageRecord]:
     if raw is None:
         return []
     return [PageRecord.model_validate(page) for page in raw]
+
+
+def load_cached_quiz(book_id: str, page_number: int) -> PageQuiz | None:
+    path = _book_dir(book_id) / "quizzes.json"
+    with _lock:
+        raw = _read_json(path)
+    if raw is None:
+        return None
+    quiz = raw.get(str(page_number))
+    if quiz is None:
+        return None
+    return PageQuiz.model_validate(quiz)
+
+
+def save_cached_quiz(book_id: str, page_number: int, quiz: PageQuiz) -> None:
+    path = _book_dir(book_id) / "quizzes.json"
+    with _lock:
+        raw = _read_json(path) or {}
+        raw[str(page_number)] = quiz.model_dump()
+        _write_json(path, raw)
 
 
 def list_book_metas() -> list[BookMeta]:

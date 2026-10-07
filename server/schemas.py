@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class PageRecord(BaseModel):
@@ -9,6 +9,38 @@ class PageRecord(BaseModel):
     text: str
     char_count: int
     readable: bool
+
+
+class QuizQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=500)
+    choices: list[str] = Field(min_length=4, max_length=4)
+    correct_index: int = Field(ge=0, le=3)
+    explanation: str = Field(min_length=1, max_length=300)
+
+    @field_validator("question", "explanation", mode="before")
+    @classmethod
+    def trim_text(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("choices")
+    @classmethod
+    def validate_choices(cls, choices: list[str]) -> list[str]:
+        normalized = [choice.strip().casefold() for choice in choices]
+        if any(not choice for choice in normalized) or len(set(normalized)) != 4:
+            raise ValueError("Choices must be non-empty and distinct.")
+        return [choice.strip() for choice in choices]
+
+
+class PageQuiz(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    questions: list[QuizQuestion] = Field(min_length=3, max_length=3)
+
+
+class PageCompletion(BaseModel):
+    score: int = Field(ge=0, le=3)
 
 
 class BookMeta(BaseModel):
@@ -31,8 +63,28 @@ class BookProgress(BaseModel):
     current_page: int = 1
 
 
+class PageCompletionResult(BaseModel):
+    book_progress: BookProgress
+    streak: Streak
+    previous_streak: int
+    streak_increased: bool
+    streak_mode: Literal["testing", "daily"]
+
+
 class Settings(BaseModel):
     streak_mode: Literal["testing", "daily"] = "testing"
+    quiz_mode: bool = True
+
+
+class SettingsUpdate(BaseModel):
+    quiz_mode: bool | None = Field(default=None, strict=True)
+    streak_mode: Literal["testing", "daily"] | None = None
+
+    @model_validator(mode="after")
+    def require_setting(self) -> "SettingsUpdate":
+        if self.quiz_mode is None and self.streak_mode is None:
+            raise ValueError("At least one setting must be provided.")
+        return self
 
 
 class Progress(BaseModel):
