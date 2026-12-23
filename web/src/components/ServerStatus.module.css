@@ -1,71 +1,25 @@
-.banner {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 0;
-  padding: 8px 14px;
-  border-radius: 16px;
-  font-weight: 800;
-  font-size: 0.9rem;
-  background: var(--surface);
-  box-shadow: 0 2px 0 var(--shadow);
-  min-width: 0;
-}
-
-.banner[data-status='checking'] {
-  color: var(--text);
-}
-
-.banner[data-status='connected'] {
-  color: #3c3c3c;
-  background: #d7ffb8;
-}
-
-.banner[data-status='disconnected'] {
-  color: #9b1c1c;
-  background: #ffd6d6;
-}
-
 .dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.retry {
-  padding: 2px 6px;
+  appearance: none;
+  display: block;
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+  padding: 0;
   border: 0;
-  background: transparent;
-  color: inherit;
+  border-radius: 50%;
+  background: var(--ink-soft);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.dot[data-status='connected'] {
+  background: #3C8D4F;
+}
+
+.dot[data-status='disconnected'] {
   cursor: pointer;
-  font: inherit;
-  font-size: 0.85rem;
-  font-weight: 900;
-  text-decoration: underline;
 }
 
-.banner[data-status='checking'] .retry {
-  display: none;
-}
-
-.banner[data-status='checking'] .dot {
-  animation: pulse 1.2s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .banner[data-status='checking'] .dot {
-    animation: none;
-  }
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 1;
-  }
+.dot:disabled {
+  cursor: default;
 }

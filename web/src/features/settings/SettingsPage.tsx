@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom';
 import { getProgress, resetProgress, updateSettings } from '../../api/client';
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { DeviceSection } from './DeviceSection';
 import styles from './SettingsPage.module.css';
 
 export function SettingsPage() {
   const [quizMode, setQuizMode] = useState(true);
   const [streakMode, setStreakMode] = useState<'testing' | 'daily'>('testing');
+  const [readingView, setReadingView] = useState<'page' | 'scroll'>('page');
   const [pendingReset, setPendingReset] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -23,6 +25,7 @@ export function SettingsPage() {
         if (!cancelled) {
           setQuizMode(progress.settings.quiz_mode ?? true);
           setStreakMode(progress.settings.streak_mode ?? 'testing');
+          setReadingView(progress.settings.reading_view ?? 'page');
         }
       } catch (loadError) {
         if (!cancelled) {
@@ -69,6 +72,20 @@ export function SettingsPage() {
     }
   }
 
+  async function toggleReadingView() {
+    const nextView = readingView === 'page' ? 'scroll' : 'page';
+    setSaving(true);
+    setError(null);
+    try {
+      const settings = await updateSettings({ reading_view: nextView });
+      setReadingView(settings.reading_view);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Could not save settings.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function confirmReset() {
     if (resetting) return;
     setResetting(true);
@@ -77,6 +94,7 @@ export function SettingsPage() {
       await resetProgress();
       setQuizMode(true);
       setStreakMode('testing');
+      setReadingView('page');
       setPendingReset(false);
     } catch (resetError) {
       setError(resetError instanceof Error ? resetError.message : 'Could not reset progress.');
@@ -149,7 +167,31 @@ export function SettingsPage() {
                 {saving ? 'Saving…' : streakMode === 'daily' ? 'Daily' : 'Testing'}
               </Button>
             </section>
+
+            <section className={styles.card} aria-labelledby="reading-view-title">
+              <div className={styles.settingCopy}>
+                <h2 id="reading-view-title">Reading view</h2>
+                <p>
+                  {readingView === 'page'
+                    ? 'Page: read the full page at your own pace.'
+                    : 'Scroll: read bite-sized cards by swiping or scrolling.'}
+                </p>
+              </div>
+              <Button
+                className={styles.toggle}
+                variant={readingView === 'scroll' ? 'primary' : 'ghost'}
+                role="switch"
+                aria-checked={readingView === 'scroll'}
+                aria-label="Scroll reading mode"
+                disabled={saving || resetting}
+                onClick={() => void toggleReadingView()}
+              >
+                {saving ? 'Saving…' : readingView === 'scroll' ? 'Scroll' : 'Page'}
+              </Button>
+            </section>
           </div>
+
+          <DeviceSection />
 
           <section className={styles.resetSection} aria-labelledby="reset-title">
             <div>

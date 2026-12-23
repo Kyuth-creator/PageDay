@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { getProgress } from '../api/client';
+import { StreakIcon } from './Icons';
 import type { StreakUpdatedEvent } from '../types';
 import styles from './StreakBadge.module.css';
 
-export function StreakBadge() {
+export function StreakBadge({ className }: { className?: string }) {
   const [current, setCurrent] = useState<number | null>(null);
   const [error, setError] = useState(false);
   const [popping, setPopping] = useState(false);
@@ -45,7 +46,7 @@ export function StreakBadge() {
 
   if (error) {
     return (
-      <span className={styles.badge} role="status">
+      <span className={[styles.badge, className].filter(Boolean).join(' ')} role="status">
         Streak unavailable
       </span>
     );
@@ -53,13 +54,13 @@ export function StreakBadge() {
 
   return (
     <span
-      className={styles.badge}
+      className={[styles.badge, className].filter(Boolean).join(' ')}
       data-popping={popping}
       role="status"
       aria-label={`Current streak: ${current ?? 'loading'}`}
     >
       <span className={styles.flame} aria-hidden="true">
-        🔥
+        <StreakIcon />
       </span>
       <span>{current ?? '…'}</span>
     </span>

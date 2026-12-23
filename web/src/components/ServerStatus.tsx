@@ -63,23 +63,21 @@ export function ServerStatus() {
     };
   }, []);
 
+  const label = status === 'connected' ? 'Server connected' : 'Server disconnected';
+
   return (
-    <div className={styles.banner} data-status={status} role="status">
-      <span className={styles.dot} aria-hidden="true" />
-      <span>{detail}</span>
-      {status === 'disconnected' ? (
-        <button
-          type="button"
-          className={styles.retry}
-          onClick={() => {
-            setStatus('checking');
-            setDetail('Checking the API…');
-            void checkServer();
-          }}
-        >
-          Retry
-        </button>
-      ) : null}
-    </div>
+    <button
+      type="button"
+      className={styles.dot}
+      data-status={status}
+      data-detail={detail}
+      title={label}
+      aria-label={label}
+      disabled={status !== 'disconnected'}
+      onClick={() => {
+        setStatus('checking');
+        void checkServer();
+      }}
+    />
   );
 }

@@ -6,15 +6,18 @@ export type HealthResponse = {
 export type BookMeta = {
   id: string;
   title: string;
+  author: string;
   filename: string;
   page_count: number;
   readable_page_count: number;
+  chapter_count: number;
   created_at: string;
 };
 
 export type BookSummary = BookMeta & {
   completed_count: number;
   current_page: number;
+  custom_cover: boolean;
 };
 
 export type Streak = {
@@ -48,6 +51,13 @@ export type PageRecord = {
   readable: boolean;
 };
 
+export type ChapterProgress = {
+  title: string;
+  start_page: number;
+  completed_pages: number;
+  total_pages: number;
+};
+
 export type QuizQuestion = {
   question: string;
   choices: string[];
@@ -68,4 +78,5 @@ export type Progress = {
 export type Settings = {
   streak_mode: 'testing' | 'daily';
   quiz_mode: boolean;
+  reading_view: 'page' | 'scroll';
 };

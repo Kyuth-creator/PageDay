@@ -11,6 +11,16 @@ class PageRecord(BaseModel):
     readable: bool
 
 
+class Chapter(BaseModel):
+    title: str
+    start_page: int
+
+
+class ChapterProgress(Chapter):
+    completed_pages: int
+    total_pages: int
+
+
 class QuizQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -46,9 +56,13 @@ class PageCompletion(BaseModel):
 class BookMeta(BaseModel):
     id: str
     title: str
+    author: str = ""
     filename: str
     page_count: int
     readable_page_count: int
+    chapter_count: int = 0
+    detection_version: int = 0
+    text_version: int = 0
     created_at: datetime
 
 
@@ -74,15 +88,21 @@ class PageCompletionResult(BaseModel):
 class Settings(BaseModel):
     streak_mode: Literal["testing", "daily"] = "testing"
     quiz_mode: bool = True
+    reading_view: Literal["page", "scroll"] = "page"
 
 
 class SettingsUpdate(BaseModel):
     quiz_mode: bool | None = Field(default=None, strict=True)
     streak_mode: Literal["testing", "daily"] | None = None
+    reading_view: Literal["page", "scroll"] | None = None
 
     @model_validator(mode="after")
     def require_setting(self) -> "SettingsUpdate":
-        if self.quiz_mode is None and self.streak_mode is None:
+        if (
+            self.quiz_mode is None
+            and self.streak_mode is None
+            and self.reading_view is None
+        ):
             raise ValueError("At least one setting must be provided.")
         return self
 
@@ -96,12 +116,15 @@ class Progress(BaseModel):
 class BookSummary(BaseModel):
     id: str
     title: str
+    author: str = ""
     filename: str
     page_count: int
     readable_page_count: int
+    chapter_count: int = 0
     created_at: datetime
     completed_count: int
     current_page: int
+    custom_cover: bool = False
 
 
 class ProgressResponse(Progress):

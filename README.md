@@ -2,6 +2,8 @@
 
 PageADay is a local reading app. Uploaded books and reading progress are stored on this computer.
 
+Each browser gets its own library and progress. Settings shows its library code; enter that code in another browser to share the library or to get it back after clearing cookies.
+
 ## Setup
 
 Install Python, Node.js, and npm. From the project root:

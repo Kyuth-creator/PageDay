@@ -6,6 +6,7 @@ const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 
 type LibraryState = {
   books: BookSummary[];
+  loaded: boolean;
   loading: boolean;
   uploading: boolean;
   error: string | null;
@@ -15,6 +16,8 @@ type LibraryState = {
   removeBook: (bookId: string) => Promise<void>;
   clearError: () => void;
 };
+
+let booksRequest: Promise<void> | null = null;
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -28,21 +31,28 @@ function errorMessage(error: unknown): string {
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   books: [],
-  loading: false,
+  loaded: false,
+  loading: true,
   uploading: false,
   error: null,
   errorSource: null,
 
   clearError: () => set({ error: null, errorSource: null }),
 
-  fetchBooks: async () => {
+  fetchBooks: () => {
+    if (booksRequest) return booksRequest;
     set({ loading: true, error: null, errorSource: null });
-    try {
-      const books = await listBooks();
-      set({ books, loading: false });
-    } catch (error) {
-      set({ loading: false, error: errorMessage(error), errorSource: 'library' });
-    }
+    booksRequest = listBooks()
+      .then((books) => {
+        set({ books, loaded: true, loading: false });
+      })
+      .catch((error: unknown) => {
+        set({ loading: false, error: errorMessage(error), errorSource: 'library' });
+      })
+      .finally(() => {
+        booksRequest = null;
+      });
+    return booksRequest;
   },
 
   uploadFile: async (file: File) => {

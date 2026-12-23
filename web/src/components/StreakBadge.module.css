@@ -13,9 +13,30 @@
   white-space: nowrap;
 }
 
+:global(body:has(.reader-screen)) .badge {
+  min-width: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .flame {
   display: inline-block;
   transform-origin: center bottom;
+}
+
+:global(body:has(.reader-screen)) .badge[data-popping='true'] .flame,
+:global(body:has(.reader-screen)) .badge[data-popping='true'] > span:last-child {
+  animation: none;
+}
+
+.flame svg {
+  display: block;
+  width: 1em;
+  height: 1em;
 }
 
 .badge[data-popping='true'] .flame {

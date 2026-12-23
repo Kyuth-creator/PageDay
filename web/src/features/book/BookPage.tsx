@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '../../components/Button';
+import { ArrowLeftIcon, CheckIcon, LockIcon, StreakIcon } from '../../components/Icons';
 import { StreakBadge } from '../../components/StreakBadge';
 import {
   ApiError,
   completeBookPage,
+  getBookChapters,
   getBookPages,
   getPageQuiz,
   getProgress,
@@ -13,13 +15,18 @@ import {
 import type {
   BookProgress,
   BookSummary,
+  ChapterProgress,
   PageCompletionResult,
   PageQuiz,
   PageRecord,
 } from '../../types';
+import { ScrollReader } from './ScrollReader';
+import { useIdleVisibility } from './useIdleVisibility';
 import styles from './BookPage.module.css';
 
 type StepState = 'completed' | 'current' | 'locked';
+const HEADING_PARAGRAPH = /^(?:chapter\s+(?:\d+|[ivxlcdm]+|[a-z]+)\b|(?:prologue|epilogue|interlude|appendix|dedication)\b|(?:part|book)\s+(?:\d+|[ivxlcdm]+|[a-z]+)\b|(?:\d+|[ivxlcdm]+)[.)]?$)/i;
+const PARAGRAPH_ENDING = /[.!?]["'”’»)\]}]*$/u;
 type QuizState =
   | 'idle'
   | 'loading'
@@ -29,20 +36,57 @@ type QuizState =
   | 'error'
   | 'completion-error';
 
+function isHeadingParagraph(paragraph: string): boolean {
+  return HEADING_PARAGRAPH.test(paragraph.trim()) ||
+    (paragraph.trim().length <= 80 && !PARAGRAPH_ENDING.test(paragraph.trim()));
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong.';
+}
+
+function BookTopBar({ isPath }: { isPath: boolean }) {
+  const { ref, visible } = useIdleVisibility<HTMLDivElement>(!isPath);
+
+  return (
+    <div
+      ref={ref}
+      className={styles.topBar}
+      data-visible={visible}
+    >
+      <Link
+        className={`${styles.backLink} ${isPath ? styles.pathBackLink : ''}`}
+        to="/"
+      >
+        {isPath ? <ArrowLeftIcon className={styles.backIcon} /> : null}
+        Your books
+      </Link>
+      <StreakBadge className={isPath ? styles.pathStreakBadge : undefined} />
+    </div>
+  );
 }
 
 export function BookPage() {
   const { bookId = '' } = useParams();
   const [book, setBook] = useState<BookSummary | null>(null);
   const [pages, setPages] = useState<PageRecord[]>([]);
+  const [chapters, setChapters] = useState<ChapterProgress[]>([]);
+  const [chapterLoadError, setChapterLoadError] = useState<string | null>(null);
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [chapterScrollTarget, setChapterScrollTarget] = useState<{
+    pageNumber: number;
+    highlight: boolean;
+  } | null>(null);
+  const [chapterHighlightPage, setChapterHighlightPage] = useState<number | null>(null);
+  const [currentPageInView, setCurrentPageInView] = useState(true);
   const [progress, setProgress] = useState<BookProgress>({
     completed_pages: [],
     current_page: 1,
   });
   const [quizMode, setQuizMode] = useState(true);
+  const [readingView, setReadingView] = useState<'page' | 'scroll'>('page');
   const [selectedPage, setSelectedPage] = useState<PageRecord | null>(null);
+  const [rereading, setRereading] = useState(false);
   const [quiz, setQuiz] = useState<PageQuiz | null>(null);
   const [quizState, setQuizState] = useState<QuizState>('idle');
   const [questionIndex, setQuestionIndex] = useState(0);
@@ -54,6 +98,7 @@ export function BookPage() {
   const [completionResult, setCompletionResult] = useState<PageCompletionResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const stepRefs = useRef<Record<number, HTMLLIElement | null>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -63,9 +108,16 @@ export function BookPage() {
       setError(null);
       setBook(null);
       setPages([]);
+      setChapters([]);
+      setChapterLoadError(null);
+      setChaptersOpen(false);
+      setChapterScrollTarget(null);
+      setChapterHighlightPage(null);
       setProgress({ completed_pages: [], current_page: 1 });
       setQuizMode(true);
+      setReadingView('page');
       setSelectedPage(null);
+      setRereading(false);
       setQuiz(null);
       setQuizState('idle');
       setCompletionResult(null);
@@ -91,6 +143,7 @@ export function BookPage() {
           },
         );
         setQuizMode(savedProgress.settings.quiz_mode ?? true);
+        setReadingView(savedProgress.settings.reading_view ?? 'page');
       } catch (loadError) {
         if (!cancelled) {
           setError(errorMessage(loadError));
@@ -108,11 +161,120 @@ export function BookPage() {
     };
   }, [bookId]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void getBookChapters(bookId)
+      .then((loadedChapters) => {
+        if (!cancelled) setChapters(loadedChapters);
+      })
+      .catch((chapterError: unknown) => {
+        if (!cancelled) setChapterLoadError(errorMessage(chapterError));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bookId]);
+
+  useEffect(() => {
+    if (chaptersOpen || chapterScrollTarget === null) return;
+    let debounceTimer: number | undefined;
+    let fallbackTimer: number | undefined;
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const supportsScrollEnd = 'onscrollend' in document;
+    const clearScrollWait = () => {
+      if (debounceTimer !== undefined) window.clearTimeout(debounceTimer);
+      if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer);
+      document.removeEventListener('scrollend', finishScroll);
+      window.removeEventListener('scroll', onScroll);
+    };
+    const finishScroll = () => {
+      clearScrollWait();
+      if (
+        chapterScrollTarget.highlight &&
+        !prefersReducedMotion
+      ) {
+        setChapterHighlightPage(chapterScrollTarget.pageNumber);
+      }
+      setChapterScrollTarget(null);
+    };
+    const onScroll = () => {
+      if (supportsScrollEnd) return;
+      if (debounceTimer !== undefined) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(finishScroll, 100);
+    };
+
+    const frame = window.requestAnimationFrame(() => {
+      const targetStep = stepRefs.current[chapterScrollTarget.pageNumber];
+      if (!targetStep) {
+        setChapterScrollTarget(null);
+        return;
+      }
+      const rect = targetStep.getBoundingClientRect();
+      const scrollNeeded =
+        Math.abs(window.innerHeight / 2 - (rect.top + rect.height / 2)) > 1;
+      targetStep.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'center',
+      });
+      if (!chapterScrollTarget.highlight || !scrollNeeded || prefersReducedMotion) {
+        finishScroll();
+        return;
+      }
+      if (supportsScrollEnd) {
+        document.addEventListener('scrollend', finishScroll, { once: true });
+      } else {
+        window.addEventListener('scroll', onScroll, { passive: true });
+        debounceTimer = window.setTimeout(finishScroll, 100);
+      }
+      fallbackTimer = window.setTimeout(finishScroll, 2000);
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      clearScrollWait();
+    };
+  }, [chapterScrollTarget, chaptersOpen]);
+
+  useEffect(() => {
+    if (chapterHighlightPage === null) return;
+    const timeout = window.setTimeout(() => setChapterHighlightPage(null), 600);
+    return () => window.clearTimeout(timeout);
+  }, [chapterHighlightPage]);
+
   const completedPages = useMemo(
     () => new Set(progress.completed_pages),
     [progress.completed_pages],
   );
   const currentPage = pages.find((page) => !completedPages.has(page.page_number))?.page_number;
+  useEffect(() => {
+    if (chaptersOpen || selectedPage || currentPage === undefined) return;
+    const currentStep = stepRefs.current[currentPage];
+    if (!currentStep) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setCurrentPageInView(entry.isIntersecting);
+    });
+    observer.observe(currentStep);
+    return () => observer.disconnect();
+  }, [chaptersOpen, currentPage, pages.length, selectedPage]);
+
+  const chapterMarkers = useMemo(() => {
+    const markers = new Map<number, string[]>();
+    chapters.forEach((chapter) => {
+      const firstPage = pages.find((page) => page.page_number >= chapter.start_page);
+      if (!firstPage) return;
+      const titles = markers.get(firstPage.page_number) ?? [];
+      titles.push(chapter.title);
+      markers.set(firstPage.page_number, titles);
+    });
+    return markers;
+  }, [chapters, pages]);
+  const currentChapterIndex = chapters.findIndex((chapter, index) => {
+    const nextChapter = chapters[index + 1];
+    return (
+      currentPage !== undefined &&
+      chapter.start_page <= currentPage &&
+      (nextChapter === undefined || currentPage < nextChapter.start_page)
+    );
+  });
   const activeQuestion = quiz?.questions[questionIndex];
   const passedQuiz = quizSkipped || (passed && score >= 2);
 
@@ -245,8 +407,9 @@ export function BookPage() {
     setQuizState('question');
   }
 
-  function openReader(page: PageRecord) {
+  function openReader(page: PageRecord, isRereading = completedPages.has(page.page_number)) {
     setSelectedPage(page);
+    setRereading(isRereading);
     setQuiz(null);
     setQuizState('idle');
     setError(null);
@@ -255,13 +418,43 @@ export function BookPage() {
 
   function returnToPath() {
     setSelectedPage(null);
+    setRereading(false);
     setQuiz(null);
     setQuizState('idle');
     setError(null);
   }
 
+  function selectChapter(chapter: ChapterProgress) {
+    const chapterPage = pages.find((page) => page.page_number >= chapter.start_page);
+    if (!chapterPage) return;
+    setChapterScrollTarget({ pageNumber: chapterPage.page_number, highlight: true });
+    setChaptersOpen(false);
+  }
+
+  function scrollToCurrentPage() {
+    if (currentPage === undefined) return;
+    setChapterScrollTarget({ pageNumber: currentPage, highlight: false });
+  }
+
+  function finishReading() {
+    if (quizMode) {
+      void requestQuiz();
+    } else {
+      void saveCompletion(3, true);
+    }
+  }
+
   function continueAfterQuiz() {
     if (!selectedPage) return;
+    if (rereading) {
+      setChapterScrollTarget(
+        currentPage === undefined
+          ? null
+          : { pageNumber: currentPage, highlight: false },
+      );
+      returnToPath();
+      return;
+    }
     const currentIndex = pages.findIndex((page) => page.page_number === selectedPage.page_number);
     const nextPage = pages[currentIndex + 1];
     if (nextPage) {
@@ -275,13 +468,14 @@ export function BookPage() {
     activeQuestion !== undefined && answerIndex === activeQuestion.correct_index;
 
   return (
-    <main className={styles.page}>
-      <div className={styles.topBar}>
-        <Link className={styles.backLink} to="/">
-          <span aria-hidden="true">←</span> Your books
-        </Link>
-        <StreakBadge />
-      </div>
+    <main
+      className={`${styles.page} ${selectedPage ? `${styles.readerPage} reader-screen` : ''} ${!selectedPage ? styles.pathPage : ''}`}
+      data-reading-view={selectedPage ? readingView : undefined}
+    >
+      <BookTopBar
+        key={selectedPage ? `reader-${selectedPage.page_number}` : 'path'}
+        isPath={!selectedPage}
+      />
 
       {loading ? <p className={styles.notice}>Loading your reading path…</p> : null}
       {error && !book ? (
@@ -293,80 +487,223 @@ export function BookPage() {
       ) : null}
       {!loading && !error && book && !selectedPage ? (
         <>
-          <header className={styles.header}>
-            <p className={styles.eyebrow}>YOUR READING PATH</p>
-            <h1>{book.title}</h1>
-            <p>
-              {completedPages.size} of {pages.length} readable pages complete
-            </p>
-          </header>
-
-          {pages.length === 0 ? (
-            <p className={styles.notice}>This book has no readable pages.</p>
-          ) : (
-            <ol className={styles.path} aria-label="Readable pages">
-              {pages.map((page, index) => {
-                const state: StepState = completedPages.has(page.page_number)
-                  ? 'completed'
-                  : page.page_number === currentPage
-                    ? 'current'
-                    : 'locked';
-                return (
-                  <li className={styles.step} data-state={state} key={page.page_number}>
+          {chaptersOpen ? (
+            <section className={styles.chaptersScreen} aria-labelledby="chapters-title">
+              <header className={styles.chaptersHeader}>
+                <p className={styles.eyebrow}>BOOK INDEX</p>
+                <h1 id="chapters-title">Chapters</h1>
+              </header>
+              <button
+                type="button"
+                className={styles.chapterBack}
+                onClick={() => setChaptersOpen(false)}
+              >
+                <ArrowLeftIcon className={styles.backIcon} />
+                Back to path
+              </button>
+              <ol className={styles.chapterList} aria-label="Book chapters">
+                {chapters.map((chapter, index) => (
+                  <li key={`${chapter.start_page}-${index}`}>
                     <button
-                      className={styles.node}
                       type="button"
-                      disabled={state === 'locked'}
-                      aria-label={`Page ${page.page_number}, ${state}`}
-                      aria-current={state === 'current' ? 'step' : undefined}
-                      onClick={() => openReader(page)}
+                      className={styles.chapterRow}
+                      data-current={index === currentChapterIndex}
+                      aria-current={index === currentChapterIndex ? 'true' : undefined}
+                      aria-label={`${chapter.title}, page ${chapter.start_page}, ${chapter.completed_pages} of ${chapter.total_pages} pages complete${index === currentChapterIndex ? ', current chapter' : ''}`}
+                      onClick={() => selectChapter(chapter)}
                     >
-                      {state === 'completed' ? (
-                        <span aria-hidden="true">✓</span>
-                      ) : state === 'locked' ? (
-                        <span aria-hidden="true">🔒</span>
-                      ) : (
-                        <span>{index + 1}</span>
-                      )}
+                      <span className={styles.chapterTitle}>{chapter.title}</span>
+                      <span className={styles.chapterPage}>Page {chapter.start_page}</span>
+                      <span className={styles.chapterProgress}>
+                        {chapter.completed_pages} / {chapter.total_pages}
+                      </span>
                     </button>
-                    <span className={styles.stepLabel}>Page {page.page_number}</span>
                   </li>
-                );
-              })}
-            </ol>
+                ))}
+              </ol>
+            </section>
+          ) : (
+            <>
+              <header className={`${styles.header} ${styles.pathHeader}`}>
+                <p className={styles.eyebrow}>YOUR READING PATH</p>
+                <h1>{book.title}</h1>
+                <p>
+                  {completedPages.size} of {pages.length} readable pages complete
+                </p>
+              </header>
+
+              {chapters.length > 0 ? (
+                <div className={styles.chapterToolbar}>
+                  <button
+                    type="button"
+                    className={styles.viewChapters}
+                    onClick={() => setChaptersOpen(true)}
+                  >
+                    View Chapters
+                  </button>
+                </div>
+              ) : chapterLoadError ? (
+                <p className={styles.chapterNotice} role="alert">
+                  Chapters could not be loaded: {chapterLoadError}
+                </p>
+              ) : null}
+
+              {pages.length === 0 ? (
+                <p className={styles.notice}>This book has no readable pages.</p>
+              ) : (
+                <ol className={styles.path} aria-label="Readable pages">
+                  {pages.map((page, index) => {
+                    const state: StepState = completedPages.has(page.page_number)
+                      ? 'completed'
+                      : page.page_number === currentPage
+                        ? 'current'
+                        : 'locked';
+                    const pageChapterTitles = chapterMarkers.get(page.page_number) ?? [];
+                    return (
+                      <Fragment key={page.page_number}>
+                        {pageChapterTitles.map((title, chapterIndex) => (
+                          <li
+                            className={[
+                              styles.chapterDivider,
+                              chapterHighlightPage === page.page_number
+                                ? styles.chapterDividerHighlight
+                                : '',
+                            ].join(' ')}
+                            key={`${page.page_number}-chapter-${chapterIndex}`}
+                          >
+                            <span>{title}</span>
+                          </li>
+                        ))}
+                        <li
+                          ref={(element) => {
+                            stepRefs.current[page.page_number] = element;
+                          }}
+                          className={styles.step}
+                          data-side={index % 2 === 0 ? 'left' : 'right'}
+                          data-state={state}
+                        >
+                          <button
+                            className={styles.node}
+                            type="button"
+                            disabled={state === 'locked'}
+                            aria-label={
+                              state === 'completed'
+                                ? `Page ${page.page_number}, completed, reread`
+                                : `Page ${page.page_number}, ${state}`
+                            }
+                            aria-current={state === 'current' ? 'step' : undefined}
+                            onClick={() => {
+                              if (state !== 'locked') {
+                                openReader(page, state === 'completed');
+                              }
+                            }}
+                          >
+                            <span className={styles.windowBar}>
+                              <span className={styles.windowCircles} aria-hidden="true">
+                                <span />
+                                <span />
+                              </span>
+                              <span className={styles.fileName}>
+                                page-{String(page.page_number).padStart(3, '0')}.pdf
+                              </span>
+                              {state === 'completed' ? (
+                                <CheckIcon className={styles.stateIcon} />
+                              ) : state === 'locked' ? (
+                                <LockIcon className={styles.stateIcon} />
+                              ) : (
+                                <span className={styles.stateIconSpacer} aria-hidden="true" />
+                              )}
+                            </span>
+                            <span className={styles.cardBody}>
+                              <span className={styles.pageName}>
+                                Page {page.page_number}
+                                {state === 'current' ? (
+                                  <span className={styles.caret} aria-hidden="true" />
+                                ) : null}
+                              </span>
+                              <span className={styles.statusLine}>
+                                {state === 'completed'
+                                  ? 'REREAD'
+                                  : state === 'current'
+                                    ? 'CURRENT'
+                                    : 'LOCKED'}
+                              </span>
+                              {state === 'current' ? (
+                                <span className={styles.startAction}>START</span>
+                              ) : null}
+                            </span>
+                          </button>
+                        </li>
+                      </Fragment>
+                    );
+                  })}
+                </ol>
+              )}
+              {currentPage !== undefined && !currentPageInView ? (
+                <button
+                  type="button"
+                  className={styles.backToCurrent}
+                  onClick={scrollToCurrentPage}
+                >
+                  Back to current page
+                </button>
+              ) : null}
+            </>
           )}
         </>
       ) : null}
 
       {!loading && book && selectedPage ? (
         <>
-          {quizState === 'idle' ? (
-            <section className={styles.reader} aria-labelledby="reader-title">
-              <p className={styles.eyebrow}>
+          {quizState === 'idle' && readingView === 'page' ? (
+            <section className={styles.reader} aria-label="Page text">
+              <p className={styles.readerLabel}>
                 {book.title} <span aria-hidden="true">·</span> Page {selectedPage.page_number}
               </p>
-              <h1 id="reader-title">A little reading, a little progress.</h1>
               <article className={styles.readingText}>
-                {selectedPage.text.split(/\n\s*\n/).map((paragraph, index) => (
-                  <p key={`${selectedPage.page_number}-${index}`}>{paragraph}</p>
-                ))}
+                {selectedPage.text.split(/\n\n/).map((paragraph, index, paragraphs) => {
+                  const isHeading = isHeadingParagraph(paragraph);
+                  const followsHeading = index > 0 && isHeadingParagraph(paragraphs[index - 1]);
+                  return (
+                    <p
+                      className={
+                        isHeading
+                          ? styles.headingParagraph
+                          : followsHeading
+                            ? styles.paragraphAfterHeading
+                            : undefined
+                      }
+                      key={`${selectedPage.page_number}-${index}`}
+                    >
+                      {paragraph}
+                    </p>
+                  );
+                })}
               </article>
               <div className={styles.readerActions}>
-                <Button variant="ghost" onClick={returnToPath}>
+                <Button className={styles.readerSecondary} variant="ghost" onClick={returnToPath}>
                   Back to path
                 </Button>
                 <Button
-                  onClick={() =>
-                    quizMode
-                      ? void requestQuiz()
-                      : void saveCompletion(3, true)
-                  }
+                  className={styles.readerPrimary}
+                  onClick={finishReading}
                   disabled={savingCompletion}
                 >
                   {savingCompletion ? 'Saving…' : 'Done reading'}
                 </Button>
               </div>
             </section>
+          ) : null}
+
+          {quizState === 'idle' && readingView === 'scroll' ? (
+            <ScrollReader
+              bookTitle={book.title}
+              pageNumber={selectedPage.page_number}
+              text={selectedPage.text}
+              saving={savingCompletion}
+              onBack={returnToPath}
+              onDone={finishReading}
+            />
           ) : null}
 
           {quizState === 'loading' ? (
@@ -469,15 +806,17 @@ export function BookPage() {
               </h1>
               <p className={styles.resultScore}>
                 {quizSkipped
-                  ? 'Quiz mode is off — next page unlocked!'
-                  : `You got ${score} out of 3${passedQuiz ? ' — next page unlocked!' : ''}`}
+                  ? rereading
+                    ? 'You can return to your reading path.'
+                    : 'Quiz mode is off — next page unlocked!'
+                  : `You got ${score} out of 3${passedQuiz ? (rereading ? '' : ' — next page unlocked!') : ''}`}
               </p>
               {passedQuiz ? (
                 <>
                   {completionResult?.streak_increased ? (
                     <div className={styles.streakCelebration} data-streak-mode={completionResult.streak_mode}>
                       <span className={styles.celebrationFlame} aria-hidden="true">
-                        🔥
+                        <StreakIcon />
                       </span>
                       <span
                         className={styles.numberRoll}
@@ -495,7 +834,8 @@ export function BookPage() {
                     </div>
                   ) : null}
                   <Button onClick={continueAfterQuiz} aria-keyshortcuts="Enter">
-                    {pages.findIndex((page) => page.page_number === selectedPage.page_number) <
+                    {rereading ||
+                    pages.findIndex((page) => page.page_number === selectedPage.page_number) <
                     pages.length - 1
                       ? 'Continue'
                       : 'Finish book'}

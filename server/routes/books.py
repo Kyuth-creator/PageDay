@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import tempfile
 import threading
@@ -7,13 +8,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 from google.genai.errors import APIError
+import pymupdf
 
 import ai
 from schemas import (
     BookMeta,
     BookProgress,
     BookSummary,
+    ChapterProgress,
     PageCompletion,
     PageCompletionResult,
     PageQuiz,
@@ -21,6 +25,7 @@ from schemas import (
     Progress,
 )
 from services import books as books_service
+from services.pdf import render_uploaded_cover_jpeg
 import storage
 
 router = APIRouter()
@@ -28,7 +33,12 @@ logger = logging.getLogger(__name__)
 _quiz_generation_lock = threading.Lock()
 
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+MAX_COVER_UPLOAD_BYTES = 15 * 1024 * 1024
 PDF_MAGIC = b"%PDF"
+CUSTOM_COVER_FILETYPES = {
+    "image/jpeg": "jpeg",
+    "image/png": "png",
+}
 
 
 @router.get("/books", response_model=list[BookSummary])
@@ -41,6 +51,122 @@ def list_readable_pages(book_id: str) -> list[PageRecord]:
     if storage.load_book_meta(book_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book not found.")
     return [page for page in storage.load_book_pages(book_id) if page.readable]
+
+
+@router.get("/books/{book_id}/chapters", response_model=list[ChapterProgress])
+def list_book_chapters(book_id: str) -> list[ChapterProgress]:
+    _, chapters = books_service.get_book_chapters(book_id)
+    pages = [
+        page
+        for page in storage.load_book_pages(book_id)
+        if page.readable
+    ]
+    completed_pages = set(storage.book_progress_for(storage.load_progress(), book_id).completed_pages)
+    result: list[ChapterProgress] = []
+    for index, chapter in enumerate(chapters):
+        end_page = (
+            chapters[index + 1].start_page
+            if index + 1 < len(chapters)
+            else float("inf")
+        )
+        chapter_pages = [
+            page
+            for page in pages
+            if chapter.start_page <= page.page_number < end_page
+        ]
+        result.append(
+            ChapterProgress(
+                title=chapter.title,
+                start_page=chapter.start_page,
+                completed_pages=sum(
+                    page.page_number in completed_pages for page in chapter_pages
+                ),
+                total_pages=len(chapter_pages),
+            )
+        )
+    return result
+
+
+@router.get("/books/{book_id}/cover")
+def get_book_cover(book_id: str) -> FileResponse:
+    if storage.load_book_meta(book_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book not found.")
+    cover_path = books_service.ensure_book_cover(book_id)
+    if cover_path is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No cover image is available for this book.",
+        )
+    try:
+        etag = f'"{hashlib.sha256(cover_path.read_bytes()).hexdigest()}"'
+    except OSError as error:
+        logger.warning("Could not read cover for book %s: %s", book_id, error)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No cover image is available for this book.",
+        ) from error
+    return FileResponse(
+        cover_path,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "private, no-cache",
+            "ETag": etag,
+        },
+    )
+
+
+@router.put("/books/{book_id}/cover")
+async def upload_book_cover(
+    book_id: str,
+    file: UploadFile = File(...),
+) -> dict[str, bool]:
+    if storage.load_book_meta(book_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book not found.")
+    filetype = CUSTOM_COVER_FILETYPES.get(file.content_type or "")
+    if filetype is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please upload a JPEG or PNG cover image.",
+        )
+
+    image_data = await file.read(MAX_COVER_UPLOAD_BYTES + 1)
+    if len(image_data) > MAX_COVER_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="That cover image is too large. Please upload an image under 15 MB.",
+        )
+    try:
+        cover_jpeg = render_uploaded_cover_jpeg(image_data, filetype)
+    except (pymupdf.FileDataError, RuntimeError, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="That image could not be read. Please choose a valid JPEG or PNG.",
+        ) from error
+    if cover_jpeg is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="That image looks almost blank. Please choose another cover.",
+        )
+
+    with storage.book_cover_lock(book_id):
+        storage.save_book_cover(book_id, cover_jpeg)
+        storage.mark_custom_cover(book_id)
+    return {"ok": True}
+
+
+@router.delete("/books/{book_id}/cover")
+def reset_book_cover(book_id: str) -> dict[str, bool]:
+    if storage.load_book_meta(book_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book not found.")
+    if storage.book_source_pdf_path(book_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This book’s PDF is missing, so its original cover can’t be restored.",
+        )
+    # The next cover request renders it again from the PDF.
+    with storage.book_cover_lock(book_id):
+        storage.delete_book_cover(book_id)
+    return {"ok": True}
 
 
 @router.post(
